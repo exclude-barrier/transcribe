@@ -19,13 +19,29 @@ function Update-PathFromRegistry {
     $env:Path = "$machine;$user"
 }
 
-# Liefert die Python-Version (z.B. "Python 3.11.9") wenn eine taugliche 3.x da ist, sonst $null
-function Get-PythonVersion {
+# Findet einen tauglichen Interpreter (3.10-3.13). Fuer 3.14+ gibt es KEINE
+# PyTorch-Wheels - das funktioniert nicht. Liefert den Aufruf-Befehl oder $null.
+function Get-SuitablePython {
+    foreach ($v in "3.11", "3.12", "3.13", "3.10") {
+        try {
+            $out = (& py "-$v" --version 2>&1).ToString()
+            if ($out -match "^Python 3\.") { return "py -$v" }
+        } catch {}
+    }
     try {
-        $pyver = (python --version 2>&1).ToString()
-        if ($pyver -match "Python 3\.(\d+)\.") { return $pyver }
+        $out = (python --version 2>&1).ToString()
+        if ($out -match "Python 3\.(1[0-3])\.") { return "python" }
     } catch {}
     return $null
+}
+
+# Bricht ab, wenn der letzte externe Befehl (z.B. pip) fehlgeschlagen ist
+function Assert-LastExit($what) {
+    if ($LASTEXITCODE -ne 0) {
+        Write-Err "$what fehlgeschlagen (Exit-Code $LASTEXITCODE). Installation abgebrochen."
+        Read-Host "Enter zum Beenden"
+        exit 1
+    }
 }
 
 Write-Host @"
@@ -41,18 +57,14 @@ Write-Host @"
 Write-Step "Voraussetzungen pruefen"
 $problems = @()
 
-# Python
-$pyver = Get-PythonVersion
-if ($pyver) {
-    if ($pyver -match "Python 3\.(1[0-3])\.") {
-        Write-Ok "$pyver gefunden"
-    } else {
-        Write-Warn "$pyver gefunden - empfohlen ist Python 3.11. Kann funktionieren, ist aber ungetestet."
-    }
+# Python (3.10-3.13 zwingend - fuer 3.14+ gibt es keine PyTorch-Wheels)
+$pyCmd = Get-SuitablePython
+if ($pyCmd) {
+    $pyver = (Invoke-Expression "$pyCmd --version 2>&1").ToString()
+    Write-Ok "$pyver gefunden"
 } else {
-    # Kein Python -> automatisch per winget installieren (Python.Python.3.11,
-    # exakt 3.11 weil PyTorch cu124-Wheels nur bis Python 3.13 existieren).
-    Write-Warn "Python nicht gefunden."
+    Write-Warn "Kein taugliches Python (3.10-3.13) gefunden."
+    Write-Warn "Hinweis: Python 3.14+ funktioniert NICHT (keine PyTorch-Wheels)."
     if (Get-Command winget -ErrorAction SilentlyContinue) {
         $ans = Read-Host "Python 3.11 jetzt automatisch per winget installieren? (j/n)"
         if ($ans -match '^[jyJY]') {
@@ -60,17 +72,17 @@ if ($pyver) {
             winget install --id Python.Python.3.11 -e --source winget `
                 --accept-package-agreements --accept-source-agreements
             Update-PathFromRegistry
-            $pyver = Get-PythonVersion
-            if ($pyver) {
-                Write-Ok "$pyver installiert"
+            $pyCmd = Get-SuitablePython
+            if ($pyCmd) {
+                Write-Ok "Python 3.11 installiert"
             } else {
                 $problems += "Python wurde installiert, ist aber noch nicht im PATH. Bitte dieses Fenster schliessen und install.bat erneut starten."
             }
         } else {
-            $problems += "Python 3.11 fehlt."
+            $problems += "Python 3.10-3.13 fehlt."
         }
     } else {
-        $problems += "Python 3.11 fehlt und winget ist nicht verfuegbar (Windows 10 1809+ noetig)."
+        $problems += "Python 3.10-3.13 fehlt und winget ist nicht verfuegbar (Windows 10 1809+ noetig)."
     }
 }
 
@@ -131,28 +143,51 @@ Danach dieses Fenster schliessen und install.bat neu starten
 # 2. venv anlegen
 # ----------------------------------------------------------------------------
 Write-Step "Isolierte Python-Umgebung (venv) anlegen"
-if (Test-Path "$ProjectDir\venv") {
-    Write-Ok "venv existiert bereits - wird wiederverwendet"
-} else {
-    python -m venv venv
+$py = "$ProjectDir\venv\Scripts\python.exe"
+$venvOk = $false
+if (Test-Path $py) {
+    $vver = (& $py --version 2>&1).ToString()
+    if ($vver -match "Python 3\.(1[0-3])\.") {
+        Write-Ok "venv existiert bereits ($vver) - wird wiederverwendet"
+        $venvOk = $true
+    } else {
+        Write-Warn "Vorhandene venv hat untaugliches Python ($vver) - wird neu angelegt"
+        Remove-Item -Recurse -Force "$ProjectDir\venv"
+    }
+}
+if (-not $venvOk) {
+    Invoke-Expression "$pyCmd -m venv `"$ProjectDir\venv`""
+    Assert-LastExit "venv anlegen"
     Write-Ok "venv angelegt"
 }
-
-$py = "$ProjectDir\venv\Scripts\python.exe"
 
 # ----------------------------------------------------------------------------
 # 3. Pakete installieren
 # ----------------------------------------------------------------------------
 Write-Step "pip aktualisieren"
 & $py -m pip install --upgrade pip --quiet
+Assert-LastExit "pip aktualisieren"
 Write-Ok "pip aktuell"
 
+# Versionen passend zu whisperx==3.8.6 (verlangt torch~=2.8.0). Wuerde man
+# aelteres torch installieren, ersetzt pip es spaeter durch die CPU-Version!
 Write-Step "PyTorch mit CUDA installieren (kann einige Minuten dauern, ~2.5 GB)"
-& $py -m pip install torch==2.6.0 torchaudio==2.6.0 --index-url https://download.pytorch.org/whl/cu124
+& $py -m pip install torch==2.8.0 torchaudio==2.8.0 torchvision==0.23.0 --index-url https://download.pytorch.org/whl/cu126
+Assert-LastExit "PyTorch installieren"
 Write-Ok "PyTorch installiert"
 
-Write-Step "Restliche Pakete installieren (whisperX, pyannote, Resemblyzer, Gradio)"
+Write-Step "Restliche Pakete installieren (whisperX, pyannote, Gradio)"
 & $py -m pip install -r "$ProjectDir\requirements.txt"
+Assert-LastExit "Pakete installieren"
+Write-Ok "Pakete installiert"
+
+Write-Step "Resemblyzer installieren"
+# webrtcvad baut auf Windows nicht ohne C++-Compiler -> vorgebaute Wheels
+# nutzen, dann Resemblyzer ohne Dependencies (librosa etc. sind schon da).
+& $py -m pip install webrtcvad-wheels
+Assert-LastExit "webrtcvad-wheels installieren"
+& $py -m pip install resemblyzer --no-deps
+Assert-LastExit "Resemblyzer installieren"
 Write-Ok "Alle Pakete installiert"
 
 # ----------------------------------------------------------------------------

@@ -1,8 +1,13 @@
 # Hinweis: torch + torchaudio werden vom Installer separat mit CUDA-Index
 # installiert (siehe install.ps1). NICHT hier eintragen.
-whisperx
+# Hinweis: resemblyzer wird ebenfalls separat installiert (siehe install.ps1),
+# weil seine Dependency "webrtcvad" auf Windows nicht ohne C++-Compiler baut
+# (Ersatz: webrtcvad-wheels).
+# whisperx gepinnt: neuere Versionen verlangen evtl. anderes torch und
+# wuerden das CUDA-torch durch die CPU-Version ersetzen (siehe install.ps1).
+whisperx==3.8.6
 pyannote.audio
-resemblyzer
 gradio
 soundfile
 numpy
+librosa

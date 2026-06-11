@@ -13,11 +13,13 @@ INSTALLATION
     ausfuehren"). Das prueft Voraussetzungen, legt ein venv an, installiert
     alle Pakete und fragt den HuggingFace-Token ab. Danach: start.bat.
 
-    Manuell (alternativ):
+    Manuell (alternativ, Python 3.10-3.13):
         python -m venv venv
         .\venv\Scripts\Activate.ps1
-        pip install torch==2.6.0 torchaudio==2.6.0 --index-url https://download.pytorch.org/whl/cu124
+        pip install torch==2.8.0 torchaudio==2.8.0 torchvision==0.23.0 --index-url https://download.pytorch.org/whl/cu126
         pip install -r requirements.txt
+        pip install webrtcvad-wheels
+        pip install resemblyzer --no-deps
 
 HF-Token: wird aus der Datei hf_token.txt (neben diesem Skript) oder aus der
 Umgebungsvariable HF_TOKEN gelesen.
@@ -219,10 +221,9 @@ def transcribe(audio, threshold, progress=gr.Progress()):
         return ("FEHLER: Kein HuggingFace-Token. Entweder hf_token.txt anlegen "
                 "oder $env:HF_TOKEN setzen. Siehe README."), None
 
+    # Ohne angelernte Profile laeuft die Transkription trotzdem -
+    # Sprecher werden dann generisch nummeriert (Sprecher 1, 2, ...).
     names, profiles = _load_profiles()
-    if not profiles:
-        return ("FEHLER: Keine angelernten Sprecher. Erst im Tab "
-                "'Sprecher anlernen' Profile erstellen."), None
 
     try:
         device = _get_device()
@@ -254,7 +255,8 @@ def transcribe(audio, threshold, progress=gr.Progress()):
         full_signal, _ = sf.read(wav_path, dtype="float32")
         os.unlink(wav_path)
 
-        profile_mat = np.stack(profiles)  # (n_speakers, 256)
+        profile_mat = np.stack(profiles) if profiles else None  # (n_speakers, 256)
+        generic = {}  # Diarization-Label -> "Sprecher N" (falls keine Profile)
 
         # 5) Pro Segment: Embedding -> aehnlichsten Sprecher
         progress(0.85, desc="Zuordnung")
@@ -266,16 +268,21 @@ def transcribe(audio, threshold, progress=gr.Progress()):
             b = int(s_end * SAMPLE_RATE)
             chunk = full_signal[a:b]
 
-            speaker = f"Unbekannt ({seg.get('speaker', '?')})"
-            if len(chunk) >= SAMPLE_RATE:   # mind. 1s fuer stabiles Embedding
-                try:
-                    emb = _embed_signal(chunk)
-                    sims = profile_mat @ emb
-                    best = int(np.argmax(sims))
-                    if float(sims[best]) >= threshold:
-                        speaker = names[best]
-                except Exception:
-                    pass  # zu kurzes/leises Segment -> Unbekannt
+            spk_label = seg.get("speaker", "?")
+            if profile_mat is None:
+                speaker = generic.setdefault(
+                    spk_label, f"Sprecher {len(generic) + 1}")
+            else:
+                speaker = f"Unbekannt ({spk_label})"
+                if len(chunk) >= SAMPLE_RATE:   # mind. 1s fuer stabiles Embedding
+                    try:
+                        emb = _embed_signal(chunk)
+                        sims = profile_mat @ emb
+                        best = int(np.argmax(sims))
+                        if float(sims[best]) >= threshold:
+                            speaker = names[best]
+                    except Exception:
+                        pass  # zu kurzes/leises Segment -> Unbekannt
             lines.append(f"{speaker}: {seg.get('text', '').strip()}")
 
         transcript = "\n".join(lines)
@@ -325,7 +332,8 @@ with gr.Blocks(title="Lokale Transkription + Sprecher-Erkennung") as demo:
     with gr.Tab("Transkribieren"):
         gr.Markdown(
             "Aufnahme waehlen. whisperX transkribiert + trennt die Sprecher, "
-            "Resemblyzer ordnet die angelernten Namen zu."
+            "Resemblyzer ordnet die angelernten Namen zu. Ohne angelernte "
+            "Profile heissen die Sprecher generisch 'Sprecher 1', 'Sprecher 2', ..."
         )
         tr_audio = gr.Audio(label="Aufnahme", type="filepath")
         tr_thresh = gr.Slider(

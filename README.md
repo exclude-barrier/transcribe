@@ -86,11 +86,14 @@ bitte offen lassen, solange du die App nutzt.
 > Beim **ersten** Start werden ca. 3–4 GB Modelle heruntergeladen (einmalig,
 > danach läuft alles offline). Bitte Geduld.
 
-### Schritt 1 – Sprecher anlernen (Tab „Sprecher anlernen")
+### Schritt 1 (optional) – Sprecher anlernen (Tab „Sprecher anlernen")
 Pro Person: Namen eingeben und eine oder mehrere Audiodateien hochladen, in denen
 **nur diese Person** spricht (20–30 Sekunden saubere Sprache, mehrere Dateien
 machen die Erkennung zuverlässiger). „Anlernen" klicken. Das macht man pro Person
 nur einmal – die Profile bleiben gespeichert.
+
+Ohne angelernte Profile funktioniert die Transkription trotzdem – die Sprecher
+heißen dann generisch „Sprecher 1", „Sprecher 2", …
 
 ### Schritt 2 – Transkribieren (Tab „Transkribieren")
 Aufnahme hochladen, „Transkribieren" klicken. Das Ergebnis erscheint im Textfeld
