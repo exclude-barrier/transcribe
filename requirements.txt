@@ -1,0 +1,8 @@
+# Hinweis: torch + torchaudio werden vom Installer separat mit CUDA-Index
+# installiert (siehe install.ps1). NICHT hier eintragen.
+whisperx
+pyannote.audio
+resemblyzer
+gradio
+soundfile
+numpy

@@ -1,0 +1,24 @@
+# Python-Umgebung (wird vom Installer erzeugt)
+venv/
+__pycache__/
+*.pyc
+
+# Modelle / Caches (werden beim ersten Lauf geladen)
+ecapa_model/
+*.ckpt
+*.bin
+
+# Angelernte Sprecher-Profile (Stimm-Embeddings -> personenbezogen)
+sprecher_profile_rsmblzr/
+
+# Audiodateien und Transkripte
+*.m4a
+*.mp3
+*.wav
+*.txt
+!requirements.txt
+
+# Secrets - NIEMALS committen
+hf_token.txt
+.env
+*.key
